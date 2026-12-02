@@ -1,0 +1,1 @@
+{ "name": "adserver", "main": "server.js", "scripts": { "start": "node server.js" }, "dependencies": { "redis": "^4.7.0" } }
