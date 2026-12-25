@@ -1,6 +1,7 @@
 const http = require('http');
 const { createClient } = require('redis');
 const db = createClient({ url: process.env.REDIS_URL });
+db.on('error', e => console.error('redis: ' + e.message)); // keeps a short redis hiccup from stopping the server
 const ADMIN = process.env.ADMIN_KEY || '';
 const EXPLORE = 0.15;
 const TRAITS = ['lines', 'icons', 'colors', 'buttons'];
@@ -18,8 +19,22 @@ async function best(keys) {
   }
   return bi;
 }
+// PURPLE EDIT: the ad list that ships in ads.json loads itself, until a list is published with the admin key.
+async function seed() {
+  const file = require('fs').readFileSync(require('path').join(__dirname, 'ads.json'), 'utf8');
+  const now = await db.get('ads'), mine = await db.get('ads:file');
+  if ((!now || now === '[]' || mine === now) && now !== JSON.stringify(JSON.parse(file))) { const list = JSON.stringify(JSON.parse(file)); await db.set('ads', list); await db.set('ads:file', list); console.log('loaded ads.json'); }
+}
+// PURPLE EDIT: a game whose page is gone is skipped until it comes back.
+const dead = new Set();
+async function check() {
+  for (const a of await getAds()) {
+    try { const r = await fetch(a.url, { signal: AbortSignal.timeout(15000) }); r.body?.cancel(); if (r.status === 404 || r.status === 410 || r.status === 402 || r.status === 451) dead.add(a.url); else if (r.ok) dead.delete(a.url); } catch {}
+  }
+  console.log('ads with a dead page: ' + ([...dead].join(' ') || 'none'));
+}
 async function serve(site) {
-  const ads = (await getAds()).filter(a => a.site !== site);
+  const ads = (await getAds()).filter(a => a.site !== site && !dead.has(a.url));
   if (!ads.length) return null;
   const ad = ads[await best(ads.map(a => 'ad|' + a.id))];
   const out = { id: ad.id, title: ad.title, url: ad.url };
@@ -49,7 +64,7 @@ async function stats() {
   const [ads, v, t] = await Promise.all([getAds(), db.hGetAll('v'), db.hGetAll('t')]);
   return ads.map(a => {
     const k = 'ad|' + a.id, views = Number(v[k] || 0), taps = Number(t[k] || 0);
-    return { id: a.id, title: a.title, views, taps, rate: views ? taps / views : 0 };
+    return { id: a.id, title: a.title, views, taps, rate: views ? taps / views : 0, off: dead.has(a.url) };
   }).sort((x, y) => y.rate - x.rate);
 }
 function send(res, code, data) {
@@ -87,4 +102,5 @@ http.createServer(async (req, res) => {
     send(res, 404, { error: 'not found' });
   } catch (e) { send(res, 500, { error: 'server error' }); }
 }).listen(process.env.PORT || 3000);
-db.connect();
+db.connect().then(seed).then(check).catch(e => console.error(e.message));
+setInterval(() => check().catch(() => {}), 6 * 36e5);
