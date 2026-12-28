@@ -66,7 +66,7 @@ async function stats() {
     return { id: a.id, title: a.title, url: a.url, views, taps, rate: views ? taps / views : 0, off: dead.has(a.url) };
   }).sort((x, y) => y.rate - x.rate);
 }
-// PURPLE EDIT: the page people see at the front address. Programs asking for it still get ok.
+// PURPLE EDIT: the page people see at the front address. Programs asking for json still get ok.
 const PAGE = require('fs').readFileSync(require('path').join(__dirname, 'index.html'));
 function send(res, code, data) {
   res.writeHead(code, {
@@ -88,7 +88,7 @@ http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (req.method === 'OPTIONS') return send(res, 200, {});
-    if (req.method === 'GET' && u.pathname === '/' && String(req.headers.accept || '').includes('text/html')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', vary: 'accept' }); return res.end(PAGE); }
+    if (req.method === 'GET' && (u.pathname === '/index.html' || (u.pathname === '/' && !String(req.headers.accept || '').includes('application/json')))) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', vary: 'accept' }); return res.end(PAGE); }
     if (req.method === 'GET' && u.pathname === '/') return send(res, 200, { ok: true });
     if (req.method === 'GET' && u.pathname === '/ad') return send(res, 200, await serve(u.searchParams.get('site') || ''));
     if (req.method === 'POST' && u.pathname === '/view') { await record('v', ip, await readBody(req)); return send(res, 200, { ok: true }); }
