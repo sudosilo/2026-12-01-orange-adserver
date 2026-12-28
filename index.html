@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Ad Server</title>
+<!-- PURPLE EDIT: front page for the ad server -->
+<style>
+:root{--ink:#241a38;--soft:#625776;--line:#d9d0e8;--bg:#f6f3fb;--card:#fff;--main:#6a35b8;--off:#a13c12}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 180px}
+h1{font-size:30px;line-height:1.1;margin:0 0 4px}
+h2{font-size:20px;margin:30px 0 10px}
+p{margin:0}
+.soft{color:var(--soft);font-size:15px}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);margin-top:18px;background:var(--main);color:#fff;border-radius:12px;padding:14px 4px}
+.nums div{text-align:center;font-size:14px}
+.nums b{display:block;font-size:25px;line-height:1.2;font-variant-numeric:tabular-nums}
+.ad{background:var(--card);border:2px dashed var(--main);border-radius:12px;padding:16px;min-height:150px}
+.ad strong{display:block;font-size:20px}
+.ad p{margin:4px 0 14px;overflow-wrap:anywhere}
+.go{display:inline-block;background:var(--main);color:#fff;text-decoration:none;border-radius:8px;padding:11px 18px;font-weight:600}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid #8f81a8;border-radius:8px;min-height:46px;padding:8px 12px}
+button{margin-top:10px;font-weight:600}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+.tools{display:flex;gap:8px;margin-bottom:10px}
+.tools input{flex:1;min-width:0}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}
+li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li a{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+li span{color:var(--soft);font-size:15px;text-align:right;flex:none;font-variant-numeric:tabular-nums}
+.off{display:block;color:var(--off);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Ad Server</h1>
+<p class="soft" id="when" role="status">Loading the numbers</p>
+<div class="nums"><div><b id="n1">0</b>running</div><div><b id="n2">0</b>views</div><div><b id="n3">0</b>taps</div><div><b id="n4">0</b>skipped</div></div>
+<h2>What a visitor gets</h2>
+<div class="ad" id="ad"></div>
+<button id="next">Show another ad</button>
+<p class="soft" style="margin-top:8px">Looking here does not count as a view or a tap.</p>
+<h2>Every ad</h2>
+<div class="tools"><input id="find" type="search" placeholder="Find a game" aria-label="Find a game"><select id="sort" aria-label="Sort"><option value="taps">Most taps</option><option value="views">Most views</option><option value="rate">Best tap rate</option><option value="title">Name</option><option value="off">Skipped first</option></select></div>
+<ul id="list"></ul>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+let rows=[];
+const safe=u=>/^https?:\/\//i.test(u||'')?u:'#';
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const link=(x,u,c)=>{const a=el('a',x,c);a.href=safe(u);a.target='_blank';a.rel='noopener';return a};
+const count=(n,w)=>n+' '+w+(n===1?'':'s');
+async function get(p){const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw 0;return r.json()}
+function draw(){
+  const q=$('find').value.trim().toLowerCase(),s=$('sort').value;
+  const out=rows.filter(r=>r.title.toLowerCase().includes(q)).sort((a,b)=>(s==='title'?0:b[s]-a[s])||a.title.localeCompare(b.title));
+  $('list').replaceChildren(...out.map(r=>{
+    const li=el('li'),d=el('div');d.append(link(r.title,r.url));
+    if(r.off)d.append(el('small','Skipped, its page is gone','off'));
+    li.append(d,el('span',r.views?count(r.views,'view')+', '+count(r.taps,'tap'):r.taps?count(r.taps,'tap'):'No views yet'));return li}));
+  if(!out.length)$('list').append(el('li',rows.length?'No game by that name.':'No ads loaded.'));
+}
+async function load(){
+  try{
+    rows=await get('/stats');const sum=k=>rows.reduce((n,r)=>n+r[k],0),off=rows.filter(r=>r.off).length;
+    $('n1').textContent=rows.length-off;$('n2').textContent=sum('views');$('n3').textContent=sum('taps');$('n4').textContent=off;
+    $('when').textContent='Updated '+new Date().toLocaleTimeString();draw();
+  }catch{$('when').textContent='The numbers did not load. Trying again in 30 seconds.'}
+}
+async function ad(){
+  const b=$('ad');
+  try{
+    const a=await get('/ad?site=');
+    if(!a){b.replaceChildren(el('p','No ads are running.'));return}
+    b.replaceChildren(el('strong',(a.icon?a.icon+' ':'')+a.title),el('p',a.line||''),link(a.button||'Open',a.url,'go'));
+  }catch{b.replaceChildren(el('p','That ad did not load. Tap Show another ad.'))}
+}
+$('next').onclick=ad;$('find').oninput=draw;$('sort').onchange=draw;
+load();ad();setInterval(()=>{if(!document.hidden)load()},30000);
+</script>
+</body>
+</html>

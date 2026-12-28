@@ -6,15 +6,13 @@ const ADMIN = process.env.ADMIN_KEY || '';
 const EXPLORE = 0.15;
 const TRAITS = ['lines', 'icons', 'colors', 'buttons'];
 const getAds = async () => JSON.parse((await db.get('ads')) || '[]');
-async function score(k) {
-  const [v, t] = await Promise.all([db.hGet('v', k), db.hGet('t', k)]);
-  return (Number(t || 0) + 1) / (Number(v || 0) + 2);
-}
-async function best(keys) {
+// PURPLE EDIT: an ad now takes 3 database reads (ad list, views, taps) instead of two for every game.
+const score = (k, V, T) => (Number(T[k] || 0) + 1) / (Number(V[k] || 0) + 2);
+function best(keys, V, T) {
   if (Math.random() < EXPLORE) return Math.floor(Math.random() * keys.length);
   let bi = 0, bs = -1;
   for (let i = 0; i < keys.length; i++) {
-    const s = (await score(keys[i])) + Math.random() * 0.02;
+    const s = score(keys[i], V, T) + Math.random() * 0.02;
     if (s > bs) { bs = s; bi = i; }
   }
   return bi;
@@ -34,15 +32,16 @@ async function check() {
   console.log('ads with a dead page: ' + ([...dead].join(' ') || 'none'));
 }
 async function serve(site) {
-  const ads = (await getAds()).filter(a => a.site !== site && !dead.has(a.url));
+  const [all, V, T] = await Promise.all([getAds(), db.hGetAll('v'), db.hGetAll('t')]);
+  const ads = all.filter(a => a.site !== site && !dead.has(a.url));
   if (!ads.length) return null;
-  const ad = ads[await best(ads.map(a => 'ad|' + a.id))];
+  const ad = ads[best(ads.map(a => 'ad|' + a.id), V, T)];
   const out = { id: ad.id, title: ad.title, url: ad.url };
   const v = [];
   for (const t of TRAITS) {
     const list = ad[t] || [];
     if (!list.length) { v.push(-1); continue; }
-    const i = await best(list.map((_, n) => ad.id + '|' + t + '|' + n));
+    const i = best(list.map((_, n) => ad.id + '|' + t + '|' + n), V, T);
     out[t.slice(0, -1)] = list[i];
     v.push(i);
   }
@@ -64,9 +63,11 @@ async function stats() {
   const [ads, v, t] = await Promise.all([getAds(), db.hGetAll('v'), db.hGetAll('t')]);
   return ads.map(a => {
     const k = 'ad|' + a.id, views = Number(v[k] || 0), taps = Number(t[k] || 0);
-    return { id: a.id, title: a.title, views, taps, rate: views ? taps / views : 0, off: dead.has(a.url) };
+    return { id: a.id, title: a.title, url: a.url, views, taps, rate: views ? taps / views : 0, off: dead.has(a.url) };
   }).sort((x, y) => y.rate - x.rate);
 }
+// PURPLE EDIT: the page people see at the front address. Programs asking for it still get ok.
+const PAGE = require('fs').readFileSync(require('path').join(__dirname, 'index.html'));
 function send(res, code, data) {
   res.writeHead(code, {
     'content-type': 'application/json',
@@ -87,6 +88,7 @@ http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (req.method === 'OPTIONS') return send(res, 200, {});
+    if (req.method === 'GET' && u.pathname === '/' && String(req.headers.accept || '').includes('text/html')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', vary: 'accept' }); return res.end(PAGE); }
     if (req.method === 'GET' && u.pathname === '/') return send(res, 200, { ok: true });
     if (req.method === 'GET' && u.pathname === '/ad') return send(res, 200, await serve(u.searchParams.get('site') || ''));
     if (req.method === 'POST' && u.pathname === '/view') { await record('v', ip, await readBody(req)); return send(res, 200, { ok: true }); }
