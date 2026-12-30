@@ -163,6 +163,22 @@ function readBody(req) {
     req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch { r({}); } });
   });
 }
+// PURPLE EDIT: no ads in anything that is sold. That covers the web copies of the games for sale, copies running on a game
+// store, and downloaded copies. A copy that can not be identified gets no ad.
+const STORE = /(^|[.-])(itch[.-](io|zone)|hwcdn|crazygames|fbsbx|localhost|127[.-]0[.-]0[.-]1)([.:/-]|$)/i;
+const ALSO_SOLD = ['stackloom-meta', 'ascend']; // Full Meta Packet and Ascend also go by these names
+function blocked(site, req) {
+  const origin = String(req.headers.origin || ''), host = req.headers.host || '-';
+  const from = origin || String(req.headers.referer || '');
+  let fromHost = '';
+  try { fromHost = new URL(from).host; } catch {}
+  if (!site && fromHost === host) return false; // the sample on this server's own front page
+  if (!house.loaded) return true; // the list of games for sale has not been read yet
+  if (origin && !/^https?:\/\//i.test(origin)) return true; // a downloaded file says "null" or "file://"
+  if (!siteName(site) || /^file:/i.test(site) || STORE.test(site) || STORE.test(fromHost)) return true;
+  const sold = new Set([...ALSO_SOLD, ...house.ads.filter(a => a.links.length).flatMap(a => [siteName(a.site), siteName(a.id).replace(/^kit-/, '')])]);
+  return sold.has(siteName(site)) || (!!fromHost && sold.has(siteName(fromHost)));
+}
 http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x');
@@ -170,7 +186,7 @@ http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') return send(res, 200, {});
     if (req.method === 'GET' && (u.pathname === '/index.html' || (u.pathname === '/' && !String(req.headers.accept || '').includes('application/json')))) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', vary: 'accept' }); return res.end(PAGE); }
     if (req.method === 'GET' && u.pathname === '/') return send(res, 200, { ok: true });
-    if (req.method === 'GET' && u.pathname === '/ad') return send(res, 200, await serve(u.searchParams.get('site') || ''));
+    if (req.method === 'GET' && u.pathname === '/ad') { const site = u.searchParams.get('site') || ''; return send(res, 200, blocked(site, req) ? null : await serve(site)); }
     if (req.method === 'POST' && u.pathname === '/view') { await record('v', ip, await readBody(req)); return send(res, 200, { ok: true }); }
     if (req.method === 'POST' && u.pathname === '/tap') { await record('t', ip, await readBody(req)); return send(res, 200, { ok: true }); }
     if (req.method === 'GET' && u.pathname === '/stats') return send(res, 200, await stats());
